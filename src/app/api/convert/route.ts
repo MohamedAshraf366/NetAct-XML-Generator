@@ -4,9 +4,9 @@ import { ALL_PARAM_NAMES, PARAM_ALIASES, defaultParamNamesFor, paramsFor, type P
 import { buildChanges, dbParamNames, wantedDistNames } from "@/lib/diff";
 import { loadDb, type DbObject } from "@/lib/db";
 import { fetchDb } from "@/lib/fetchDb";
-import { canonicalize, readInput } from "@/lib/input";
+import { canonicalize, mergeInputs, readInput } from "@/lib/input";
 import { releaseMemorySoon } from "@/lib/mem";
-import type { ConvertResponse, DbSource } from "@/lib/types";
+import type { ConvertResponse, DbSource, Row } from "@/lib/types";
 import { isUploadId, removeUploads, uploadPath } from "@/lib/uploads";
 import { writeRaml } from "@/lib/xml";
 
@@ -39,9 +39,9 @@ export async function POST(req: Request) {
   try {
     const form = await req.formData();
 
-    const input = form.get("input");
+    const inputFiles = form.getAll("input").filter((f): f is File => f instanceof File && f.size > 0);
     const dbFiles = form.getAll("db").filter((f): f is File => f instanceof File && f.size > 0);
-    if (!(input instanceof File) || input.size === 0) return fail("Please choose the CSV / Excel file.");
+    if (inputFiles.length === 0) return fail("Please choose the CSV / Excel file.");
     const links = form
       .getAll("dbUrl")
       .flatMap((v) => String(v).split(/\s+/))
@@ -85,20 +85,28 @@ export async function POST(req: Request) {
     const name = rawName || "changes"; // plan name inside the XML, exactly as typed
     const fileBase = name.replace(/[^\w.-]+/g, "_");
 
-    // 1. read the CSV / Excel (recognising both LTE and NR column names)
-    const parsed = await readInput(input.name, await toBuffer(input));
-    const { header, rows } = canonicalize(parsed.header, parsed.rows, [...ID_COLUMNS, ...ALL_PARAM_NAMES], PARAM_ALIASES);
-    for (const col of ["mrbtsId"]) {
-      if (!header.includes(col)) return fail(`Column "${col}" was not found in the input file.`);
+    // 1. read the CSV / Excel files (recognising both LTE and NR column names)
+    const parsedInputs: Array<{ name: string; header: string[]; rows: Row[] }> = [];
+    for (const input of inputFiles) {
+      const parsed = await readInput(input.name, await toBuffer(input));
+      const canon = canonicalize(parsed.header, parsed.rows, [...ID_COLUMNS, ...ALL_PARAM_NAMES], PARAM_ALIASES);
+      if (!canon.header.includes("mrbtsId")) return fail(`Column "mrbtsId" was not found in ${input.name}.`);
+      // Require at least one of the cell identity columns (lnCelId or nrCellId)
+      if (!canon.header.includes("lnCelId") && !canon.header.includes("nrCellId")) {
+        return fail(`Column "lnCelId" or "nrCellId" was not found in ${input.name}.`);
+      }
+      parsedInputs.push({ name: input.name, ...canon });
     }
-    // Require at least one of the cell identity columns (lnCelId or nrCellId)
-    if (!header.includes("lnCelId") && !header.includes("nrCellId")) {
-      return fail(`Column "lnCelId" or "nrCellId" was not found in the input file.`);
-    }
+
+    // A planned-values upload may contain several files (or a whole folder). They must share one
+    // technology: mixing LTE and NR rows would resolve the same parameter to different classes.
+    const fileTech = parsedInputs.map((p) => (p.header.includes("nrCellId") ? "NR" : "LTE") as Tech);
+    if (new Set(fileTech).size > 1) return fail("Please upload either LTE files or NR files, not a mix of both.");
+    const { header, rows } = mergeInputs(parsedInputs);
 
     // The technology decides which parameter -> class map applies (a few names, e.g. "angle",
     // exist in both LTE and NR but target different managed objects).
-    const tech: Tech = header.includes("nrCellId") ? "NR" : "LTE";
+    const tech: Tech = fileTech[0];
     // TDD exports use a different child object for dlRsBoost (LNCEL_TDD instead of LNCEL_FDD).
     const tdd = tech === "LTE" && (header.includes("dlSectorBFWeightProfName") || header.includes("mMimoSectorBFProfName"));
     const activeParamDefs: Record<string, ParamDef> = { ...paramsFor(tech), ...customMappings };

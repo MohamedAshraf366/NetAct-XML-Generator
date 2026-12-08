@@ -213,7 +213,7 @@ export default function Converter({ paramNames, paramMeta }: { paramNames: strin
     try {
       const fd = new FormData();
       if (inputMode === "upload") {
-        fd.append("input", input[0]);
+        for (const f of input) fd.append("input", f);
       } else {
         fd.append("input", new File([manualCsv()], "manual-values.csv", { type: "text/csv" }));
         techParams.forEach((p) => fd.append("params", p));
@@ -414,8 +414,10 @@ export default function Converter({ paramNames, paramMeta }: { paramNames: strin
             <DropZone
               label=""
               title="Drop your .csv or .xlsx here"
-              hint=".csv / .xlsx / .xlsm — one row per cell, columns are matched automatically"
+              hint=".csv / .xlsx / .xlsm — add several files or a folder; columns are matched automatically"
               accept=".csv,.xlsx,.xlsm"
+              multiple
+              allowFolder
               files={input}
               onChange={onInput}
             />

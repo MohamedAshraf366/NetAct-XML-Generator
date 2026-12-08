@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useRef, useState, type InputHTMLAttributes } from "react";
 
 type Props = {
   label: string;
@@ -8,6 +8,8 @@ type Props = {
   hint: string;
   accept: string;
   multiple?: boolean;
+  /** Show an "Add a folder" picker that reads every matching file inside the chosen folders. */
+  allowFolder?: boolean;
   files: File[];
   onChange: (files: File[]) => void;
 };
@@ -15,14 +17,33 @@ type Props = {
 export const sizeLabel = (n: number) =>
   n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
 
-export default function DropZone({ label, title, hint, accept, multiple, files, onChange }: Props) {
+/** `webkitdirectory` is not in React's input typings, but browsers accept it as an attribute. */
+const DIRECTORY_PROPS = { webkitdirectory: "", directory: "" } as unknown as InputHTMLAttributes<HTMLInputElement>;
+
+export default function DropZone({ label, title, hint, accept, multiple, allowFolder, files, onChange }: Props) {
   const ref = useRef<HTMLInputElement>(null);
+  const folderRef = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
+
+  const matchesAccept = (f: File) =>
+    accept.split(",").some((raw) => {
+      const a = raw.trim().toLowerCase();
+      if (a.startsWith(".")) return f.name.toLowerCase().endsWith(a);
+      if (a.endsWith("/*")) return f.type.toLowerCase().startsWith(a.slice(0, -1));
+      return f.type.toLowerCase() === a;
+    });
 
   const take = (list: FileList | null) => {
     if (!list || list.length === 0) return;
     const next = Array.from(list);
     onChange(multiple ? [...files, ...next] : next.slice(0, 1));
+  };
+
+  // A folder picker returns every nested file; keep only the extensions this zone accepts.
+  const takeFolder = (list: FileList | null) => {
+    if (!list || list.length === 0) return;
+    const next = Array.from(list).filter(matchesAccept);
+    if (next.length > 0) onChange([...files, ...next]);
   };
 
   return (
@@ -70,6 +91,32 @@ export default function DropZone({ label, title, hint, accept, multiple, files, 
           }}
         />
       </div>
+
+      {allowFolder && (
+        <>
+          <div className="mt-2 flex justify-end">
+            <button type="button" onClick={() => folderRef.current?.click()} className="btn-ghost !px-3 !py-1.5 text-xs">
+              <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+                <path d="M12 11v6M9 14h6" />
+              </svg>
+              Add a folder
+            </button>
+          </div>
+          <input
+            ref={folderRef}
+            type="file"
+            accept={accept}
+            multiple
+            className="hidden"
+            {...DIRECTORY_PROPS}
+            onChange={(e) => {
+              takeFolder(e.target.files);
+              e.target.value = "";
+            }}
+          />
+        </>
+      )}
 
       {files.length > 0 && (
         <ul className="mt-3 space-y-1.5">

@@ -16,6 +16,7 @@
     "bench": "tsx --expose-gc scripts/bench.ts",
     "test:fetch": "tsx scripts/test-fetch.ts",
     "test:mdb": "tsx scripts/test-mdb.ts",
+    "test:multifile": "tsx scripts/test-multifile.ts",
     "build:fill": "javac -cp tools/mdb-fill/jackcess-5.0.4.jar -d tools/mdb-fill/classes tools/mdb-fill/MdbFill.java",
     "test:fill": "tsx scripts/test-fill.ts",
     "test:filebuffer": "tsx scripts/test-filebuffer.ts",

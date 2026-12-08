@@ -91,6 +91,28 @@ function toRows(raw: string[][]): { header: string[]; rows: Row[] } {
   return { header, rows };
 }
 
+/**
+ * Merge several parsed inputs into one header union + row list. Files may have different column
+ * sets (e.g. one file per folder); a row simply leaves the other files' parameters undefined,
+ * which the diff already treats as "nothing planned".
+ */
+export function mergeInputs(inputs: Array<{ header: string[]; rows: Row[] }>): { header: string[]; rows: Row[] } {
+  const header: string[] = [];
+  const seen = new Set<string>();
+  for (const input of inputs) {
+    for (const name of input.header) {
+      if (seen.has(name)) continue;
+      seen.add(name);
+      header.push(name);
+    }
+  }
+  const rows: Row[] = [];
+  for (const input of inputs) {
+    for (const row of input.rows) rows.push(row);
+  }
+  return { header, rows };
+}
+
 /** Map case-insensitive header names to their canonical spelling, e.g. "MRBTSID" -> "mrbtsId".
  *  `aliases` maps an alternative column name (e.g. the dump spelling "pCA_csirsPower") to the
  *  canonical parameter name ("csirsPower"). */
