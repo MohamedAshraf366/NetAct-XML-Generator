@@ -1,0 +1,17 @@
+# Example Caddy site for the Docker backend. Replace the host name, then adapt to your Caddy
+# install (for example /etc/caddy/Caddyfile) and reload Caddy. DNS for the host must point at
+# the VPS, and ports 80/443 must be reachable for the automatic HTTPS certificate.
+#
+# Only small signed JSON requests pass through here: file bytes always move directly between
+# the browser/backend and Vercel Blob via presigned URLs, never through this proxy.
+
+backend.example.com {
+	reverse_proxy 127.0.0.1:3000
+
+	log {
+		output file /var/log/caddy/netact-backend.log {
+			roll_size 10mb
+			roll_keep 5
+		}
+	}
+}

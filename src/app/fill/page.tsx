@@ -1,6 +1,7 @@
 import Link from "next/link";
 import Filler from "@/components/Filler";
 import ThemeToggle from "@/components/ThemeToggle";
+import { isRemoteMode } from "@/lib/remote/config";
 
 function Logo() {
   return (
@@ -12,6 +13,9 @@ function Logo() {
     </span>
   );
 }
+
+/** The remote/local UI mode is decided from runtime env, so never prerender this page. */
+export const dynamic = "force-dynamic";
 
 export const metadata = {
   title: "Create NetAct dump · NetAct XML Generator",
@@ -65,7 +69,7 @@ export default function FillPage() {
         </section>
 
         <div className="animate-fade-up [animation-delay:100ms]">
-          <Filler />
+          <Filler remote={isRemoteMode()} />
         </div>
       </div>
     </>

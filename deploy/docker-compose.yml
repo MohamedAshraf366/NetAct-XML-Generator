@@ -1,0 +1,40 @@
+# Backend-only deployment for a VPS. The Vercel project hosts the frontend; this container
+# runs the long Java/MDB fill jobs and talks to private Vercel Blob through presigned URLs.
+#
+#   cp deploy/backend.env.example deploy/backend.env   # fill in the shared secret
+#   docker compose -f deploy/docker-compose.yml up -d --build
+#
+# Put Caddy (see Caddyfile.example) in front on a dedicated HTTPS subdomain. The app port is
+# bound to loopback only, so the signed backend API is never exposed directly to the internet.
+services:
+  backend:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    env_file:
+      - ./backend.env
+    environment:
+      NETACT_ROLE: backend
+      NETACT_TMP_DIR: /data/tmp
+      RUST_SCAN_MODE: "off"
+      PORT: "3000"
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - backend-tmp:/data/tmp
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/backend/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+volumes:
+  backend-tmp:

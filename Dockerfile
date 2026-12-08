@@ -78,6 +78,8 @@ ENV PATH="/opt/java/openjdk/bin:$PATH"
 RUN java -version \
  && test -f /app/tools/mdb-fill/classes/MdbFill.class \
  && test -f /app/tools/mdb-fill/jackcess-5.0.4.jar
+# Writable scratch volume for remote backend jobs (downloaded inputs + generated ZIP).
+RUN mkdir -p /data/tmp && chown node:node /data/tmp
 # The build stages run as root; the server itself does not.
 USER node
 EXPOSE 3000

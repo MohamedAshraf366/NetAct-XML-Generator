@@ -201,6 +201,21 @@ export function cancelFillJob(id: string): boolean {
   return true;
 }
 
+/**
+ * Releases a finished local job directory. The remote backend uses this after it has uploaded
+ * the ZIP to private storage, so the large file does not linger in the VPS temp volume.
+ */
+export async function releaseFillJob(id: string): Promise<boolean> {
+  const job = store.jobs.get(id);
+  if (!job) return false;
+  if (store.running === id) return false;
+  store.jobs.delete(id);
+  const i = store.queue.indexOf(id);
+  if (i >= 0) store.queue.splice(i, 1);
+  await fsp.rm(job.dir, { recursive: true, force: true }).catch(() => {});
+  return true;
+}
+
 /** Deletes finished job directories older than `olderThanMs` (default 12 h). */
 export async function sweepFillJobs(olderThanMs = 12 * 3600_000): Promise<void> {
   const cutoff = Date.now() - olderThanMs;

@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import { NextResponse } from "next/server";
 import { kindOf } from "@/lib/archive";
 import { cancelFillJob, createFillJob, getFillJob } from "@/lib/fillJobs";
+import { isRemoteMode } from "@/lib/remote/config";
 import { isUploadId, uploadPath } from "@/lib/uploads";
 
 export const runtime = "nodejs";
@@ -29,8 +30,14 @@ async function readPrefix(filePath: string, n: number): Promise<Buffer> {
   }
 }
 
-/** Enqueues a fill job; the work itself runs in the Node process after this response. */
+/**
+ * Enqueues a fill job; the work itself runs in the Node process after this response.
+ *
+ * This route is the local/Docker flow only. A Vercel deployment (`NETACT_REMOTE=1`) must use
+ * /api/remote/* so that file bytes never enter a Function and the long fill runs on the VPS.
+ */
 export async function POST(req: Request) {
+  if (isRemoteMode()) return fail("Not found.", 404);
   try {
     const form = await req.formData();
     const xmlRef = refOf(form.get("xmlRef"));
@@ -76,6 +83,7 @@ export async function POST(req: Request) {
 }
 
 export async function GET(req: Request) {
+  if (isRemoteMode()) return fail("Not found.", 404);
   const id = new URL(req.url).searchParams.get("job") ?? "";
   const job = getFillJob(id);
   if (!job) return fail("Job not found.", 404);
@@ -83,6 +91,7 @@ export async function GET(req: Request) {
 }
 
 export async function DELETE(req: Request) {
+  if (isRemoteMode()) return fail("Not found.", 404);
   const id = new URL(req.url).searchParams.get("job") ?? "";
   if (!cancelFillJob(id)) return fail("Only queued jobs can be cancelled.", 409);
   return NextResponse.json({ ok: true });

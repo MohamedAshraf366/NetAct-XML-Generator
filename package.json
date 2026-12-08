@@ -20,9 +20,12 @@
     "build:fill": "javac -cp tools/mdb-fill/jackcess-5.0.4.jar -d tools/mdb-fill/classes tools/mdb-fill/MdbFill.java",
     "test:fill": "tsx scripts/test-fill.ts",
     "test:filebuffer": "tsx scripts/test-filebuffer.ts",
-    "test:big": "tsx scripts/test-big.ts"
+    "test:big": "tsx scripts/test-big.ts",
+    "test:remote": "tsx scripts/test-remote.ts",
+    "test:blob": "tsx scripts/test-blob.ts"
   },
   "dependencies": {
+    "@vercel/blob": "^2.9.0",
     "exceljs": "^4.4.0",
     "jszip": "^3.10.2",
     "mdb-reader": "3.2.0",

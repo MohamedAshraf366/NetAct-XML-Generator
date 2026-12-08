@@ -3,12 +3,17 @@ import fsp from "node:fs/promises";
 import { Readable } from "node:stream";
 import { NextResponse } from "next/server";
 import { fillJobFile } from "@/lib/fillJobs";
+import { isRemoteMode } from "@/lib/remote/config";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
 
-/** Streams the finished ZIP (the .mdb is removed after zipping to keep the temp disk small). */
+/**
+ * Streams the finished ZIP (the .mdb is removed after zipping to keep the temp disk small).
+ * Remote deployments hand the browser a short-lived Blob URL instead (see /api/remote/fill).
+ */
 export async function GET(req: Request) {
+  if (isRemoteMode()) return NextResponse.json({ error: "Not found." }, { status: 404 });
   const id = new URL(req.url).searchParams.get("job") ?? "";
   const file = fillJobFile(id, "zip");
   if (!file) return NextResponse.json({ error: "The result is not ready." }, { status: 404 });

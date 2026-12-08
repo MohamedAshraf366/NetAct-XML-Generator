@@ -105,6 +105,21 @@ Finished jobs stay downloadable as ZIP for 12 hours (the intermediate `.mdb` is 
 kept in memory: restarting the server cancels running dump creation and removes its temp folder. ZIP uploads are rejected -
 upload the XML itself, an XML.gz, or a RAR.
 
+### Large files on Vercel (split `/fill` deployment)
+
+For production-size dumps the same codebase also runs in a split mode: Vercel hosts the
+frontend, the browser uploads the export and template **directly to private Vercel Blob**
+(never through a Function — this is what removes the `413 FUNCTION_PAYLOAD_TOO_LARGE` error),
+and a Docker backend on a VPS downloads them via short-lived presigned URLs, runs the same
+Java fill, and streams the ZIP result back to Blob. Vercel and the backend communicate only
+through HMAC-signed JSON; the backend never receives the Blob token. Set `NETACT_REMOTE=1`
+plus `NETACT_BACKEND_URL` / `NETACT_BACKEND_SECRET` and a connected private Blob store
+(`BLOB_READ_WRITE_TOKEN`) on Vercel, and `NETACT_ROLE=backend` with the same secret in the
+Docker backend (`deploy/docker-compose.yml`, `deploy/Caddyfile.example`). Full setup, env
+vars, limits/TTLs and the acceptance checklist: `docs/REMOTE-ARCHITECTURE.md`. The change-plan
+workflow (`/create-xml`) is not part of the split deployment and still needs a Docker/plain
+Node host for large databases.
+
 ## Output rules (verified against the reference plan XMLs)
 
 | CSV column | Class | distName |
@@ -153,6 +168,8 @@ npm run verify        # CSV + expected XML pairs (700/1800/2600, pci*, ho, actio
 npm run test:fetch    # the link downloader (local imitation server: redirects, Drive warning page, private file, ...)
 npm run test:mdb      # the committed .mdb fixture, plus the real cached.mdb if present (LTE)
 npm run test:filebuffer # file-backed Buffer semantics against a real Buffer and MDBReader
+npm run test:remote   # split /fill deployment: HMAC/replay/tickets, streamed Blob transfers, backend jobs + routes, Vercel proxy (offline, fill processor stubbed)
+npm run test:blob     # optional live private-Blob smoke test (skips without BLOB_READ_WRITE_TOKEN)
 npm run test:big      # the real local archives: parity / inspect / xml / mdb (edit paths at the top of scripts/test-big.ts)
 npm run bench         # synthetic large dump: times wantedDistNames / loadDb / buildChanges
 ```
@@ -168,6 +185,7 @@ src/lib/config.ts   parameter -> class mapping (edit here)
 src/lib/input.ts    CSV / XLSX reader
 src/lib/archive.ts  streaming ingest: rar / gz / zip / mdb sniffing, native unrar detection
 src/lib/xmlscan.ts  streaming RAML XML scanner (full scan + quick inspect)
+src/lib/remote/     split /fill deployment: roles/config, HMAC protocol, Vercel Blob presigning, streamed transfers, backend job manager
 src/lib/db.ts       database loader, keeps only the cells needed
 src/lib/diff.ts     comparison
 src/lib/xml.ts      RAML writer
@@ -187,6 +205,9 @@ through a file-backed buffer), so a modest Node.js server is enough - but it is 
 platform with a small request-body or execution-time cap. A real `.mdb` / `.rar` dump is far larger than the **4.5 MB**
 limit Vercel enforces on Route Handlers/Server Actions, which it rejects before the handler runs (a plain-text `413`,
 surfaced in the UI as a "file too large" error). Deploy to Railway, Render, Fly.io, a VPS, or any Docker host instead.
+The one exception is `/fill` in split mode (see "Large files on Vercel" above): the Vercel
+frontend then only handles tickets/status JSON while file bytes move browser ↔ Blob ↔ backend
+through presigned URLs.
 
 The included `Dockerfile` builds a production image that runs `next start` with the full production dependency tree
 (safe for the `node-unrar-js` WASM and the `exceljs` / `mdb-reader` external packages), drops the build cache and the
@@ -236,8 +257,9 @@ conversion/inspection collects its buffers right after the response (plus betwee
 sweep every 5 minutes. Measured in the container: idle RSS drops back to ~150-180 MB within seconds after even the
 1.3 GB-mdb and 3 GB-XML jobs; without it the process kept ~1.5 GB resident until the next natural collection.
 
-Vercel note: if you must use Vercel, only tiny databases work; large uploads are blocked at the platform layer and
-cannot be enabled by configuration.
+Vercel note: database uploads for change plans still cannot pass through Vercel Functions (only
+tiny databases work there). For `/fill`, use the split Vercel-frontend + Docker-backend
+deployment in `docs/REMOTE-ARCHITECTURE.md`, which keeps every file byte off the Functions.
 
 ## Notes
 
