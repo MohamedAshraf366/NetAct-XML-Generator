@@ -73,10 +73,16 @@ creates a ~1.3 GB dump from the 126 MB template in about 3–4 minutes on an 8-t
 
 Requirements:
 
-- **Java 17+**. The app checks `MDB_FILL_JAVA`, `JAVA_HOME`, a portable JRE in `tools/jre`, common installer
-  locations and finally `java` on `PATH`. Docker installs a JRE and compiles the helper during the image build; for
-  local development compile it once:
-  `javac -cp tools/mdb-fill/jackcess-5.0.4.jar -d tools/mdb-fill/classes tools/mdb-fill/MdbFill.java`
+- **Java 17+ for `/fill`**. A **JRE 17+** is enough at runtime — the Jackcess helper in
+  `tools/mdb-fill/classes` is precompiled. A **JDK 17+** is only needed to rebuild it
+  (`npm run build:fill`). The app checks `MDB_FILL_JAVA`, `JAVA_HOME`, a portable JRE in `tools/jre`,
+  common installer locations, then `java` on `PATH`; a cached `java -version` probe rejects pre-17
+  runtimes with an actionable message. Install examples: Windows
+  `winget install --id EclipseAdoptium.Temurin.17.JRE -e`; macOS `brew install --cask temurin@17`;
+  Debian/Ubuntu `sudo apt-get install -y openjdk-17-jre-headless`. Docker ships Temurin JRE 17 and
+  compiles the helper during the image build. A standalone build needs a system JRE 17+ (or
+  `MDB_FILL_JAVA`) and includes the traced `tools/mdb-fill` helper. Run `npm run test:fill` (needs a
+  JDK) to verify the writer end to end. See `docs/JAVA-DEPLOYMENT.md` for the full matrix.
 - Disk space for the XML, a full copy of the template, and the ZIP (roughly the XML + 2 × the dump). Set
   `NETACT_TMP_DIR` to a volume with enough room; uploads and finished job folders live there.
 - `unrar` on `PATH` for `.rar` exports (the Docker image includes it; on Windows the existing UnRAR auto-detection is
@@ -85,6 +91,7 @@ Requirements:
 | Variable | Default | Meaning |
 |----------|---------|---------|
 | `MDB_FILL_JAVA` | auto-detect | Java executable used by the dump writer |
+| `JAVA_HOME` | auto-detect | Standard Java runtime directory (checked after `MDB_FILL_JAVA`) |
 | `MDB_FILL_CLASSES` | `tools/mdb-fill/classes` | Compiled `MdbFill.class` directory |
 | `MDB_FILL_JAR` | `tools/mdb-fill/jackcess-5.0.4.jar` | Jackcess classpath |
 | `MDB_FILL_HEAP` | `-Xmx448m` | JVM heap for the writer (lower it to fit small hosts) |

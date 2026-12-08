@@ -16,6 +16,9 @@ const samples = path.join(__dirname, "..", "samples");
 const xmlDb = fs.readFileSync(path.join(samples, "2600.test-db.xml"));
 const csv = fs.readFileSync(path.join(samples, "2600.csv"));
 const expected = fs.readFileSync(path.join(samples, "2600.expected.xml"), "utf8");
+// writeRaml emits CRLF for NetAct compatibility; the sample files are LF. Normalize before
+// comparing so the same bytes pass on Windows and POSIX checkouts.
+const normalize = (s: string) => s.replace(/dateTime="[^"]+"/, "").replace(/\r\n/g, "\n");
 
 /** tiny stored (uncompressed) RAR 4 archive holding one file */
 function makeRar(name: string, data: Buffer): Buffer {
@@ -113,7 +116,7 @@ const rejects = async (p: Promise<unknown>, re: RegExp) => { try { await p; retu
   const gzParams = DEFAULT_PARAM_NAMES.filter((p) => gzRows.header.includes(p));
   const gzDb = await loadDb([local], wantedDistNames(gzRows.rows, gzParams));
   const gzOut = writeRaml(buildChanges(gzRows.rows, gzParams, gzDb.objects).changes, "2600");
-  ok(gzOut.replace(/dateTime="[^"]+"/, "") === expected.replace(/dateTime="[^"]+"/, ""), "pipeline from on-disk gzip -> identical to 2600.xml");
+  ok(normalize(gzOut) === normalize(expected), "pipeline from on-disk gzip -> identical to 2600.xml");
 
   const missing = path.join(localDir, "missing.xml");
   r = await rejects(fetchDb(missing), /could not be read/);
@@ -162,8 +165,7 @@ const rejects = async (p: Promise<unknown>, re: RegExp) => { try { await p; retu
     const params = DEFAULT_PARAM_NAMES.filter((p) => header.includes(p));
     const db = await loadDb([got], wantedDistNames(rows, params));
     const out = writeRaml(buildChanges(rows, params, db.objects).changes, "2600");
-    const strip = (s: string) => s.replace(/dateTime="[^"]+"/, "");
-    ok(strip(out) === strip(expected), `pipeline from link: ${label} -> identical to your 2600.xml`);
+    ok(normalize(out) === normalize(expected), `pipeline from link: ${label} -> identical to your 2600.xml`);
   }
 
   fs.rmSync(localDir, { recursive: true, force: true });

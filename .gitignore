@@ -18,3 +18,37 @@ tools/jre/
 
 # Local fill/upload scratch space
 .tmp/
+
+# Built rust-scan binaries (rebuild from poc/rust-scan; see bin/rust-scan/README.md)
+bin/rust-scan/win32-x64/
+bin/rust-scan/linux-x64/
+bin/rust-scan/darwin-*/
+poc/rust-scan/target/
+poc/out/
+poc/data/
+
+# Real NetAct exports and databases - never commit.
+# The synthetic test fixtures under samples/fixtures stay tracked.
+*.mdb
+*.accdb
+!samples/fixtures/*.mdb
+
+# Generated archives and downloads
+*.zip
+*.rar
+*.7z
+
+# Temporary files and logs
+*.log
+*.tmp
+*.bak
+Thumbs.db
+.DS_Store
+
+# Secrets and local credentials
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+.npmrc

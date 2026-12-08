@@ -11,6 +11,11 @@ tools/jre
 .tmp
 samples
 scripts
+poc/data
+poc/out
+poc/rust-scan/target
+bin/rust-scan/win32-x64
+bin/rust-scan/linux-x64
 .env*
 Dockerfile
 .dockerignore

@@ -1,0 +1,21 @@
+﻿BENCH lte-small rep1 js=131ms rust=236ms scanned=22000 matched=2000
+BENCH lte-small rep2 js=131ms rust=172ms scanned=22000 matched=2000
+BENCH lte-small rep3 js=140ms rust=155ms scanned=22000 matched=2000
+BENCH lte-small rep4 js=113ms rust=176ms scanned=22000 matched=2000
+RESULT lte-small: jsMedian=131ms rustMedian=172ms equal=true peakRSS=NaNMB
+BENCH nr-medium rep1 js=443ms rust=695ms scanned=110000 matched=10000
+BENCH nr-medium rep2 js=461ms rust=554ms scanned=110000 matched=10000
+RESULT nr-medium: jsMedian=461ms rustMedian=554ms equal=true peakRSS=NaNMB
+BENCH lte-medium rep1 js=878ms rust=1064ms scanned=220000 matched=20000
+BENCH lte-medium rep2 js=1051ms rust=897ms scanned=220000 matched=20000
+RESULT lte-medium: jsMedian=1051ms rustMedian=897ms equal=true peakRSS=NaNMB
+BENCH lte-large rep1 js=2613ms rust=2270ms scanned=550000 matched=50000
+RESULT lte-large: jsMedian=2613ms rustMedian=2270ms equal=true peakRSS=NaNMB
+STRESS concurrent8 ms=4089 allEqual=true leftovers=0
+STRESS repeated20 equal=true
+EDGE unicodePath equal=true
+EDGE crlf equal=true
+EDGE readonlyCallerFile intact=true
+EDGE emptyGarbage equal=true finalLeftovers=0
+RESULTS_JSON {"bench":[{"dataset":"lte-small","mb":19.5,"jsMs":[131,140,113],"rustMs":[172,155,176],"equal":true,"scanned":22000,"matched":2000},{"dataset":"nr-medium","mb":99.5,"jsMs":[461],"rustMs":[554],"equal":true,"scanned":110000,"matched":10000},{"dataset":"lte-medium","mb":194.8,"jsMs":[1051],"rustMs":[897],"equal":true,"scanned":220000,"matched":20000},{"dataset":"lte-large","mb":487.2,"jsMs":[2613],"rustMs":[2270],"equal":true,"scanned":550000,"matched":50000}],"checks":{"concurrent8AllEqual":true,"concurrent8Ms":4089,"noTempLeftoversAfterConcurrency":true,"repeated20Equal":true,"unicodePathEqual":true,"crlfEqual":true,"readonlyCallerFileIntact":true,"emptyAndGarbageEqual":true,"noTempLeftoversFinal":true},"peakRssMB":null}
+

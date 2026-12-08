@@ -1,0 +1,293 @@
+name: scan-ci
+
+# Mandatory CI for the hybrid Rust/JavaScript XML scanner (Phase 3).
+# JavaScript remains the guaranteed fallback: every job must pass with the scanner present,
+# and the fault-injection suite (npm run test:scan) proves the no-binary/failure paths too.
+# Nothing here enables RUST_SCAN_MODE=auto in any deployment - CI only.
+
+on:
+  push:
+    paths:
+      - "src/**"
+      - "scripts/**"
+      - "tools/**"
+      - "samples/**"
+      - "poc/**"
+      - "bin/**"
+      - "next.config.mjs"
+      - "Dockerfile"
+      - ".dockerignore"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/scan-ci.yml"
+  pull_request:
+    paths:
+      - "src/**"
+      - "scripts/**"
+      - "tools/**"
+      - "samples/**"
+      - "poc/**"
+      - "bin/**"
+      - "next.config.mjs"
+      - "Dockerfile"
+      - ".dockerignore"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/scan-ci.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: scan-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    name: scan (${{ matrix.os }}, node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+        node: [22, 24]
+    env:
+      # Tests are hermetic about mode; logs off keeps CI output readable.
+      RUST_SCAN_LOG: "0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node ${{ matrix.node }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build rust-scan (locked)
+        working-directory: poc/rust-scan
+        run: cargo build --release --locked
+
+      - name: Install binary (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          mkdir -p bin/rust-scan/win32-x64
+          cp poc/rust-scan/target/release/rust-scan.exe bin/rust-scan/win32-x64/rust-scan.exe
+          ./bin/rust-scan/win32-x64/rust-scan.exe --version
+
+      - name: Install binary (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          mkdir -p bin/rust-scan/linux-x64
+          cp poc/rust-scan/target/release/rust-scan bin/rust-scan/linux-x64/rust-scan
+          chmod 755 bin/rust-scan/linux-x64/rust-scan
+          ./bin/rust-scan/linux-x64/rust-scan --version
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Regression verify (JavaScript path, scanner off)
+        env:
+          RUST_SCAN_MODE: "off"
+        run: npm run verify
+
+      - name: Fault-injection tests
+        run: npm run test:scan
+
+      - name: Access MDB reader tests
+        run: npm run test:mdb
+
+      - name: Java MDB writer tests
+        run: npm run test:fill
+
+      - name: Parity (off === shadow === auto)
+        run: npm run scan:parity
+
+      - name: Production build
+        run: npm run build
+
+  musl:
+    name: scan (linux musl, static)
+    runs-on: ubuntu-latest
+    env:
+      RUST_SCAN_LOG: "0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up Rust (musl target)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+
+      - name: Install musl tools
+        run: sudo apt-get update && sudo apt-get install -y musl-tools file
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build rust-scan (musl, locked)
+        working-directory: poc/rust-scan
+        run: cargo build --release --locked --target x86_64-unknown-linux-musl
+
+      - name: Install and check binary
+        run: |
+          mkdir -p bin/rust-scan/linux-x64
+          cp poc/rust-scan/target/x86_64-unknown-linux-musl/release/rust-scan bin/rust-scan/linux-x64/rust-scan
+          chmod 755 bin/rust-scan/linux-x64/rust-scan
+          ./bin/rust-scan/linux-x64/rust-scan --version
+          file bin/rust-scan/linux-x64/rust-scan
+          # Static musl binary: ldd must not report a dynamic interpreter dependency.
+          if ldd bin/rust-scan/linux-x64/rust-scan 2>&1 | grep -qi 'not a dynamic executable\|statically linked'; then
+            echo "musl binary is static as expected"
+          else
+            echo "expected a static musl binary"; ldd bin/rust-scan/linux-x64/rust-scan || true; exit 1
+          fi
+
+      - name: Fault-injection tests (musl binary)
+        run: npm run test:scan
+
+      - name: Parity (musl binary)
+        run: npm run scan:parity
+
+  standalone:
+    name: scan (next standalone, linux)
+    runs-on: ubuntu-latest
+    env:
+      RUST_SCAN_LOG: "0"
+      NETACT_STANDALONE: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build and install rust-scan
+        working-directory: poc/rust-scan
+        run: cargo build --release --locked
+
+      - name: Install binary
+        run: |
+          mkdir -p bin/rust-scan/linux-x64
+          cp poc/rust-scan/target/release/rust-scan bin/rust-scan/linux-x64/rust-scan
+          chmod 755 bin/rust-scan/linux-x64/rust-scan
+
+      - name: Standalone build
+        run: npm run build
+
+      - name: Traced Java helper and fill worker are present
+        run: |
+          test -f .next/standalone/tools/mdb-fill/classes/MdbFill.class
+          test -f .next/standalone/tools/mdb-fill/jackcess-5.0.4.jar
+          test -f .next/standalone/src/lib/fillWorker.ts
+
+      - name: Standalone Java MDB writer smoke
+        run: |
+          cp samples/fixtures/mdb-fill-test.mdb /tmp/fill-test.mdb
+          chmod 600 /tmp/fill-test.mdb
+          printf "H\t1\tTable1\tA\tC\nR\t1\t0:standalone\t1:5\nE\n" \
+            | java -Duser.timezone=UTC -cp ".next/standalone/tools/mdb-fill/classes:.next/standalone/tools/mdb-fill/jackcess-5.0.4.jar" MdbFill /tmp/fill-test.mdb 2> /tmp/fill.log
+          grep -q "DONE 1 errors=0" /tmp/fill.log
+          cat /tmp/fill.log
+          node --input-type=module -e "import fs from 'node:fs'; import MDBReader from 'mdb-reader'; const rows = new MDBReader(fs.readFileSync('/tmp/fill-test.mdb')).getTable('Table1').getData(); if (rows.length !== 2 || rows[1].A !== 'standalone' || rows[1].C !== 5) { console.error('unexpected rows', rows); process.exit(1); } console.log('MDB read-back ok', JSON.stringify(rows));"
+
+      - name: Traced binary is present and executable
+        run: |
+          test -f .next/standalone/server.js
+          test -x .next/standalone/bin/rust-scan/linux-x64/rust-scan
+          .next/standalone/bin/rust-scan/linux-x64/rust-scan --version
+
+      - name: Standalone server boots and serves
+        run: |
+          cp -r public .next/standalone/public
+          mkdir -p .next/standalone/.next/static
+          cp -r .next/static/. .next/standalone/.next/static/
+          cd .next/standalone
+          PORT=3100 HOSTNAME=127.0.0.1 RUST_SCAN_MODE=off node server.js > /tmp/standalone.log 2>&1 &
+          echo $! > /tmp/standalone.pid
+          for i in $(seq 1 30); do
+            if curl -fsS -o /dev/null http://127.0.0.1:3100/; then break; fi
+            sleep 1
+          done
+          curl -fsS -o /dev/null http://127.0.0.1:3100/
+          curl -fsS -o /dev/null http://127.0.0.1:3100/create-xml
+          curl -fsS -o /dev/null http://127.0.0.1:3100/fill
+          kill "$(cat /tmp/standalone.pid)" || true
+          cat /tmp/standalone.log
+
+  docker:
+    name: scan (docker image, linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -t netact-scan-ci .
+
+      - name: Image ships the binary, disabled by default
+        run: |
+          docker run --rm --entrypoint /app/bin/rust-scan/linux-x64/rust-scan netact-scan-ci --version
+          docker run --rm --entrypoint sh netact-scan-ci -c 'test "$RUST_SCAN_MODE" = "off" && echo "RUST_SCAN_MODE=off (permanent default)"'
+          docker run --rm --entrypoint sh netact-scan-ci -c 'test "$RUST_SCAN_BIN" = "/app/bin/rust-scan/linux-x64/rust-scan" && echo "RUST_SCAN_BIN ok"'
+          docker run --rm --entrypoint sh netact-scan-ci -c 'ls -l /app/bin/rust-scan/linux-x64/rust-scan && test -x /app/bin/rust-scan/linux-x64/rust-scan && echo "binary executable"'
+
+      - name: Image ships Java 17 and the compiled MDB helper
+        run: |
+          docker run --rm --entrypoint sh netact-scan-ci -c 'java -version 2>&1 | head -n 1'
+          docker run --rm --entrypoint sh netact-scan-ci -c 'test -f /app/tools/mdb-fill/classes/MdbFill.class && test -f /app/tools/mdb-fill/jackcess-5.0.4.jar && test -r /app/tools/mdb-fill/jackcess-5.0.4.jar && echo "MDB helper + jar readable"'
+
+      - name: Container boots and serves pages
+        run: |
+          docker run -d --name netact-http -p 3100:3000 netact-scan-ci
+          trap 'docker logs netact-http 2>&1 || true; docker rm -f netact-http >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 60); do
+            if curl -fsS -o /dev/null http://127.0.0.1:3100/; then break; fi
+            sleep 1
+          done
+          curl -fsS -o /dev/null http://127.0.0.1:3100/
+          curl -fsS -o /dev/null http://127.0.0.1:3100/create-xml
+          curl -fsS -o /dev/null http://127.0.0.1:3100/fill
+          docker logs netact-http
+
+      - name: Java MDB writer smoke (container)
+        run: |
+          docker run --rm -v "$PWD/samples/fixtures:/fixtures:ro" --entrypoint sh netact-scan-ci -c '
+            cp /fixtures/mdb-fill-test.mdb /tmp/f.mdb
+            chmod 600 /tmp/f.mdb
+            printf "H\t1\tTable1\tA\tC\nR\t1\t0:docker\t1:9\nE\n" \
+              | java -Duser.timezone=UTC -cp "/app/tools/mdb-fill/classes:/app/tools/mdb-fill/jackcess-5.0.4.jar" MdbFill /tmp/f.mdb 2> /tmp/fill.log
+            grep -q "DONE 1 errors=0" /tmp/fill.log
+            cat /tmp/fill.log
+            node --input-type=module -e "import fs from \"node:fs\"; import MDBReader from \"mdb-reader\"; const rows = new MDBReader(fs.readFileSync(\"/tmp/f.mdb\")).getTable(\"Table1\").getData(); if (rows.length !== 2 || rows[1].A !== \"docker\" || rows[1].C !== 9) { console.error(\"unexpected rows\", rows); process.exit(1); } console.log(\"MDB read-back ok\", JSON.stringify(rows));"
+          '

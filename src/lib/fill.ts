@@ -1057,6 +1057,90 @@ export function resolveJava(): string {
   return "java";
 }
 
+const JAVA_MIN_MAJOR = 17;
+const javaProbeCache = new Set<string>();
+
+/** Parse the major version from `java -version` output (Java 8 prints "1.8.0"). */
+export function javaMajorFromVersion(output: string): number | null {
+  const m = output.match(/version\s+"(\d+)(?:\.(\d+))?/i);
+  if (!m) return null;
+  const first = Number(m[1]);
+  if (first === 1 && m[2]) return Number(m[2]);
+  return first;
+}
+
+function javaLabel(java: string): string {
+  return java === "java" ? "`java` on PATH" : `\`${java}\``;
+}
+
+function javaMissingMessage(java: string): string {
+  return [
+    `Java ${JAVA_MIN_MAJOR}+ is required for the NetAct dump writer, but no runnable Java was found (${javaLabel(java)}).`,
+    "Install a Java 17+ runtime, or point MDB_FILL_JAVA / JAVA_HOME at one:",
+    "  Windows: winget install --id EclipseAdoptium.Temurin.17.JRE -e",
+    "  macOS:   brew install --cask temurin@17",
+    "  Linux:   sudo apt-get install -y openjdk-17-jre-headless",
+    "Detection order: MDB_FILL_JAVA, JAVA_HOME, tools/jre, common install folders, then PATH. The Docker image already ships Java 17; the precompiled helper only needs a JRE.",
+  ].join("\n");
+}
+
+function javaTooOldMessage(java: string, major: number | null): string {
+  const found = major === null ? "an unsupported Java version" : `Java ${major}`;
+  return [
+    `Java ${JAVA_MIN_MAJOR}+ is required for the NetAct dump writer, but ${found} was found (${javaLabel(java)}).`,
+    "Point MDB_FILL_JAVA or JAVA_HOME at a Java 17+ runtime and retry.",
+  ].join("\n");
+}
+
+function helperMissingMessage(missing: string[]): string {
+  return [
+    "The NetAct dump helper is not built:",
+    ...missing.map((m) => `  missing ${m}`),
+    "Run `npm run build:fill` (needs JDK 17+) or use the Docker image. For standalone builds, ship tools/mdb-fill or set MDB_FILL_CLASSES / MDB_FILL_JAR.",
+  ].join("\n");
+}
+
+/** Map a child_process spawn error for the Java writer to an actionable message. */
+export function javaSpawnError(java: string, err: NodeJS.ErrnoException): Error {
+  if (err.code === "ENOENT") return new Error(javaMissingMessage(java));
+  if (err.code === "EACCES" || err.code === "EPERM") {
+    return new Error(
+      `Java could not be executed (${javaLabel(java)}): permission denied. Check that the executable is readable and not blocked by the OS.`,
+    );
+  }
+  return err;
+}
+
+function javaExitError(scope: string, code: number, stderr: string, java: string): Error {
+  if (/UnsupportedClassVersionError|class file version/i.test(stderr)) return new Error(javaTooOldMessage(java, null));
+  const tail = stderr.trim().split(/\r?\n/).slice(-3).join(" ");
+  return new Error(`${scope} (exit ${code}).${tail ? ` ${tail}` : ""}`);
+}
+
+/** Probe `java -version` once per binary so a missing or pre-17 runtime fails with a clear message. */
+async function ensureJavaRuntime(java: string): Promise<void> {
+  if (javaProbeCache.has(java)) return;
+  const { spawnSync } = await import("node:child_process");
+  const probe = spawnSync(java, ["-version"], { encoding: "utf8", timeout: 15_000, windowsHide: true });
+  if (probe.error) {
+    const err = probe.error as NodeJS.ErrnoException;
+    if (err.code === "ENOENT" || err.code === "EACCES" || err.code === "EPERM") throw javaSpawnError(java, err);
+    // Unknown probe failure: let the writer start so its own error is reported.
+    return;
+  }
+  const major = javaMajorFromVersion(`${probe.stderr ?? ""}${probe.stdout ?? ""}`);
+  if (major !== null && major < JAVA_MIN_MAJOR) throw new Error(javaTooOldMessage(java, major));
+  if (major !== null) javaProbeCache.add(java);
+}
+
+function ensureFillHelper(classes: string, jar: string): void {
+  const classFile = path.join(/* turbopackIgnore: true */ classes, "MdbFill.class");
+  const missing: string[] = [];
+  if (!fs.existsSync(/* turbopackIgnore: true */ classFile)) missing.push(classFile);
+  if (!fs.existsSync(/* turbopackIgnore: true */ jar)) missing.push(jar);
+  if (missing.length > 0) throw new Error(helperMissingMessage(missing));
+}
+
 function readFileHead(file: string, bytes: number): string {
   const buf = Buffer.allocUnsafe(bytes);
   const fd = fs.openSync(file, "r");
@@ -1138,13 +1222,13 @@ async function fillDatabaseParallel(opts: FillOptions, schema: FillSchema, cfg: 
   child.stdin!.on("error", () => {});
   child.stdin!.setMaxListeners(0);
   const exit = new Promise<number>((resolve, reject) => {
-    child.on("error", reject);
+    child.on("error", (err: NodeJS.ErrnoException) => reject(javaSpawnError(cfg.java, err)));
     child.on("close", (code) => resolve(code ?? -1));
   });
   exit.catch(() => {});
   await new Promise<void>((resolve, reject) => {
     child.once("spawn", resolve);
-    child.once("error", reject);
+    child.once("error", (err: NodeJS.ErrnoException) => reject(javaSpawnError(cfg.java, err)));
   });
 
   const workerPath = process.env.MDB_FILL_WORKER ?? path.join(process.cwd(), "src", "lib", "fillWorker.ts");
@@ -1242,7 +1326,7 @@ async function fillDatabaseParallel(opts: FillOptions, schema: FillSchema, cfg: 
     child.stdin!.end("E\n");
     const code = await exit;
     if (code !== 0) {
-      throw new Error(`Database writer failed (exit ${code}). ${stderr.trim().split(/\r?\n/).slice(-3).join(" ")}`);
+      throw javaExitError("Database writer failed", code, stderr, cfg.java);
     }
     const merged: FillStats = {
       objects: 0,
@@ -1286,6 +1370,8 @@ export async function fillDatabase(opts: FillOptions, schema: FillSchema): Promi
   const java = resolveJava();
   const classes = process.env.MDB_FILL_CLASSES ?? "tools/mdb-fill/classes";
   const jar = process.env.MDB_FILL_JAR ?? "tools/mdb-fill/jackcess-5.0.4.jar";
+  ensureFillHelper(classes, jar);
+  await ensureJavaRuntime(java);
   const cp = `${classes}${process.platform === "win32" ? ";" : ":"}${jar}`;
   const heap = process.env.MDB_FILL_HEAP ?? "-Xmx448m";
 
@@ -1351,15 +1437,7 @@ export async function fillDatabase(opts: FillOptions, schema: FillSchema): Promi
   exit.catch(() => {});
   await new Promise<void>((resolve, reject) => {
     child.once("spawn", resolve);
-    child.once("error", (err: NodeJS.ErrnoException) =>
-      reject(
-        err.code === "ENOENT"
-          ? new Error(
-              `Java was not found (${java}). Install Java 17+, set JAVA_HOME, or set MDB_FILL_JAVA to the java executable.`,
-            )
-          : err,
-      ),
-    );
+    child.once("error", (err: NodeJS.ErrnoException) => reject(javaSpawnError(java, err)));
   });
 
   let objects = 0;
@@ -1407,7 +1485,7 @@ export async function fillDatabase(opts: FillOptions, schema: FillSchema): Promi
     child.stdin!.end("E\n");
     const code = await exit;
     if (code !== 0) {
-      throw new Error(`Database writer failed (exit ${code}). ${stderr.trim().split(/\r?\n/).slice(-3).join(" ")}`);
+      throw javaExitError("Database writer failed", code, stderr, java);
     }
     return {
       ...stats,

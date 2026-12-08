@@ -3,7 +3,8 @@ import { DEFAULT_NR_VERSION, DEFAULT_VERSION, NR_PARAMS, PARAM_NAMES } from "./c
 import { ingest, kindOf, type DbSinks } from "./archive";
 import { openFileBuffer } from "./fileBuffer";
 import { releaseMemoryAfter } from "./mem";
-import { makeScanSink, parseXmlStream, attrValue, type DbLoad, type DbObject, type XmlTagSink } from "./xmlscan";
+import { parseXmlStream, attrValue, type DbLoad, type DbObject, type XmlTagSink } from "./xmlscan";
+import { scanXml } from "./scanEngine";
 
 export { kindOf, parseXmlStream, attrValue };
 export type { Kind } from "./archive";
@@ -257,19 +258,17 @@ export async function loadDb(
   wantedParams: Set<string> | null = null,
 ): Promise<DbLoad> {
   const into: DbLoad = { objects: new Map(), filesRead: 0, scanned: 0 };
-  const scanSink = wanted.size > 0 ? makeScanSink(wanted, wantedParams, into) : null;
 
   const sinks: DbSinks = {
     xml: async (source) => {
       into.filesRead++;
-      if (scanSink) await parseXmlStream(source, scanSink);
-      // without a wanted set nothing is scanned, but a piped archive member must still be
-      // consumed or the extractor process deadlocks on backpressure
-      else for await (const _c of source) void _c;
+      // Hybrid dispatcher: JavaScript only by default, Rust only for large files when an operator
+      // opts in (RUST_SCAN_MODE). An empty wanted set is drained inside `scanXml` exactly as before.
+      await scanXml(source, wanted, wantedParams, into);
     },
     mdb: (path, _name, size) => {
       into.filesRead++;
-      if (scanSink) scanMdb(path, size, wanted, into);
+      if (wanted.size > 0) scanMdb(path, size, wanted, into);
     },
   };
 

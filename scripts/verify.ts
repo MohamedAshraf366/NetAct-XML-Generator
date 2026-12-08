@@ -28,7 +28,9 @@ import { writeRaml } from "../src/lib/xml";
 
 const dir = path.join(__dirname, "..", "samples");
 const stripTime = (s: string) => s.replace(/dateTime="[^"]+"/, 'dateTime=""');
-const squash = (s: string) => stripTime(s).replace(/>\s+</g, "><");
+/** writeRaml always emits CRLF; the expected files are LF. Compare content, not the host line ending. */
+const normalize = (s: string) => stripTime(s).replace(/\r\n/g, "\n");
+const squash = (s: string) => normalize(s).replace(/>\s+</g, "><");
 let failed = 0;
 
 const ID_COLS = ["mrbtsId", "lnBtsId", "lnCelId", "lnRelId", "nrBtsId", "nrCellId"];
@@ -55,13 +57,13 @@ async function check(
   const { changes, warnings } = buildChanges(rows, params, loaded.objects, allParams, tdd);
   const planName = expected.match(/<cmData[^>]*\bname="([^"]*)"/)?.[1] ?? name;
   const out = writeRaml(changes, planName);
-  const exact = stripTime(out) === stripTime(expected);
+  const exact = normalize(out) === normalize(expected);
   const ok = exact || squash(out) === squash(expected); // a hand-edited file may only differ in line breaks
   console.log(`${ok ? (exact ? "PASS" : "PASS*") : "FAIL"}  ${name.padEnd(8)} ${label.padEnd(18)} ${changes.length} objects (expected ${(expected.match(/<managedObject /g) ?? []).length})`);
   if (!ok) {
     failed++;
-    const a = stripTime(out).split("<managedObject ");
-    const b = stripTime(expected).split("<managedObject ");
+    const a = normalize(out).split("<managedObject ");
+    const b = normalize(expected).split("<managedObject ");
     const i = a.findIndex((x, k) => x !== b[k]);
     console.log("   first difference at entry", i, "\n   got:      ", a[i], "\n   expected: ", b[i]);
   }

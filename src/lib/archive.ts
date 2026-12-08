@@ -6,6 +6,7 @@ import { PassThrough, Readable } from "node:stream";
 import { createGunzip } from "node:zlib";
 import JSZip from "jszip";
 import { createExtractorFromData } from "node-unrar-js";
+import { makeXmlSource, type XmlSource } from "./xmlSource";
 
 /**
  * Database ingestion pipeline: xml / mdb / gz / zip / rar, archives inside archives.
@@ -22,9 +23,14 @@ import { createExtractorFromData } from "node-unrar-js";
 
 export type Kind = "xml" | "gz" | "zip" | "rar" | "mdb" | null;
 
+export type { XmlSource };
+
 export type DbSinks = {
-  /** Receives the XML as a chunk stream (in-memory buffer or a piped archive member). */
-  xml: (source: AsyncIterable<Buffer | Uint8Array>, name: string, bytes: number) => void | Promise<void>;
+  /**
+   * Receives the XML as a byte source plus its on-disk path when one exists. The path is
+   * caller-owned (never deleted here); `openStream()` is single-use for archive members.
+   */
+  xml: (source: XmlSource, name: string, bytes: number) => void | Promise<void>;
   /**
    * Receives a complete .mdb / .accdb. mdb-reader needs random access, but not the whole file in
    * RAM: the bytes are written to `path` (a temp file, or the uploaded file itself) and read on
@@ -375,8 +381,9 @@ export async function ingestStream(
   switch (kindOf(name, headBuf)) {
     case "xml":
       // `expected` is 0 when the member came from a zip/rar stream (no size known); the sink can
-      // then report the byte count it reads instead of guessing.
-      await sinks.xml(replay, name, expected);
+      // then report the byte count it reads instead of guessing. The member stream is single-use,
+      // so a hybrid consumer spools it before handing bytes to the Rust scanner.
+      await sinks.xml(makeXmlSource(() => replay, expected), name, expected);
       return;
     case "mdb": {
       const spilled = await spillToTemp(replay);
@@ -451,9 +458,17 @@ export async function ingest(
 
   if (kind === "xml") {
     if (stat?.isFile()) {
-      await sinks.xml(streamToAsync(fs.createReadStream(filePath!, { highWaterMark: 4 * 1024 * 1024 })), name, stat.size);
+      await sinks.xml(
+        makeXmlSource(
+          () => streamToAsync(fs.createReadStream(filePath!, { highWaterMark: 4 * 1024 * 1024 })),
+          stat.size,
+          filePath,
+        ),
+        name,
+        stat.size,
+      );
     } else {
-      await sinks.xml(once(data), name, data.length);
+      await sinks.xml(makeXmlSource(() => once(data), data.length), name, data.length);
     }
   } else if (kind === "mdb") {
     // A local file / chunked upload is already on disk - read it in place instead of copying.
