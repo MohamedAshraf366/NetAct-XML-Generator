@@ -1,7 +1,7 @@
 "use client";
 
 import { upload as blobUpload } from "@vercel/blob/client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import DropZone, { sizeLabel } from "./DropZone";
 
 const CHUNK = 8 * 1024 * 1024;
@@ -128,6 +128,250 @@ const duration = (s: number | null) => {
   return m > 0 ? `${m} min ${r} s` : `${r} s`;
 };
 
+type ProcMode = "auto" | "local" | "cloud";
+
+const ENGINE_TOKEN_KEY = "netact-engine-token";
+const engineBaseUrl = () => (process.env.NEXT_PUBLIC_LOCAL_ENGINE_URL || "http://127.0.0.1:3717").replace(/\/+$/, "");
+
+/**
+ * Local Rust engine panel: connection status, one-time token pairing (the
+ * token is printed by `netact-engine token` on the user's own machine and
+ * kept only in this tab's sessionStorage), and a scan smoke test that sends
+ * the chosen file straight to 127.0.0.1 - never through Vercel.
+ *
+ * Dump creation (`/fill`) is not yet supported by the Rust engine, so this
+ * panel never changes how dumps are created; Automatic/Cloud keep the
+ * existing pipeline exactly as before.
+ */
+function LocalEnginePanel() {
+  const [conn, setConn] = useState<"checking" | "offline" | "online">("checking");
+  const [version, setVersion] = useState("");
+  const [fillSupported, setFillSupported] = useState(false);
+  const [tokenInput, setTokenInput] = useState("");
+  const [paired, setPaired] = useState(false);
+  const [scanFile, setScanFile] = useState<File | null>(null);
+  const [scanStatus, setScanStatus] = useState<string | null>(null);
+  const [scanError, setScanError] = useState<string | null>(null);
+  const [scanResult, setScanResult] = useState<{ scanned: number; matched: number; url: string } | null>(null);
+  const [scanJobId, setScanJobId] = useState<string | null>(null);
+  const stopPolling = useRef(false);
+
+  const probe = async () => {
+    setConn("checking");
+    try {
+      const base = engineBaseUrl();
+      const healthRes = await fetch(`${base}/health`, { signal: AbortSignal.timeout(2000) });
+      if (!healthRes.ok) throw new Error("unhealthy");
+      const health = (await healthRes.json()) as { version?: string };
+      const capsRes = await fetch(`${base}/capabilities`, { signal: AbortSignal.timeout(2000) });
+      const caps = capsRes.ok
+        ? ((await capsRes.json()) as { operations?: { fill?: { supported?: boolean } } })
+        : null;
+      setVersion(String(health.version ?? ""));
+      setFillSupported(Boolean(caps?.operations?.fill?.supported));
+      setConn("online");
+    } catch {
+      setConn("offline");
+    }
+  };
+
+  useEffect(() => {
+    try {
+      const saved = window.sessionStorage.getItem(ENGINE_TOKEN_KEY);
+      if (saved) {
+        setTokenInput(saved);
+        setPaired(true);
+      }
+    } catch {
+      /* storage unavailable - pairing simply does not persist */
+    }
+    void probe();
+    return () => {
+      stopPolling.current = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const pair = () => {
+    const value = tokenInput.trim();
+    if (!value) return;
+    try {
+      window.sessionStorage.setItem(ENGINE_TOKEN_KEY, value);
+    } catch {
+      /* still keep it in component state for this tab */
+    }
+    setPaired(true);
+  };
+
+  const token = () => {
+    try {
+      return window.sessionStorage.getItem(ENGINE_TOKEN_KEY) || tokenInput.trim();
+    } catch {
+      return tokenInput.trim();
+    }
+  };
+
+  async function runScan() {
+    if (!scanFile) return;
+    setScanError(null);
+    setScanResult(null);
+    const presented = token();
+    if (!presented) {
+      setScanError("Pair the engine first: run `netact-engine token` on this computer and paste the token above.");
+      return;
+    }
+    stopPolling.current = false;
+    try {
+      const form = new FormData();
+      form.append("operation", "scan");
+      form.append("file", scanFile, scanFile.name);
+      setScanStatus("Uploading to the local engine…");
+      const created = await fetch(`${engineBaseUrl()}/jobs`, {
+        method: "POST",
+        headers: { "x-netact-engine-token": presented },
+        body: form,
+      });
+      if (!created.ok) throw new Error(await errorText(created));
+      const { id } = (await created.json()) as { id: string };
+      setScanJobId(id);
+      for (;;) {
+        if (stopPolling.current) return;
+        const res = await fetch(`${engineBaseUrl()}/jobs/${id}`, {
+          headers: { "x-netact-engine-token": presented },
+          signal: AbortSignal.timeout(5000),
+        });
+        if (!res.ok) throw new Error(await errorText(res));
+        const job = (await res.json()) as {
+          state: string;
+          stage?: string;
+          progressPercent?: number | null;
+          scanned?: number;
+          matchedObjects?: number;
+          error?: string | null;
+        };
+        if (job.state === "done") {
+          const resultRes = await fetch(`${engineBaseUrl()}/jobs/${id}/result`, {
+            headers: { "x-netact-engine-token": presented },
+          });
+          if (!resultRes.ok) throw new Error(await errorText(resultRes));
+          const blob = await resultRes.blob();
+          setScanResult({
+            scanned: job.scanned ?? 0,
+            matched: job.matchedObjects ?? 0,
+            url: URL.createObjectURL(blob),
+          });
+          setScanStatus("Scan finished locally.");
+          setScanJobId(null);
+          return;
+        }
+        if (job.state === "failed" || job.state === "cancelled") {
+          setScanStatus(null);
+          setScanJobId(null);
+          setScanError(job.error || `Scan ${job.state}.`);
+          return;
+        }
+        setScanStatus(
+          `Scan ${job.state}${job.stage ? ` (${job.stage})` : ""}${
+            typeof job.progressPercent === "number" ? ` — ${Math.round(job.progressPercent)}%` : "…"
+          }`,
+        );
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+      }
+    } catch (e) {
+      setScanStatus(null);
+      setScanJobId(null);
+      setScanError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  async function cancelScan() {
+    if (!scanJobId) return;
+    const presented = token();
+    if (!presented) return;
+    stopPolling.current = true;
+    try {
+      await fetch(`${engineBaseUrl()}/jobs/${scanJobId}/cancel`, {
+        method: "POST",
+        headers: { "x-netact-engine-token": presented },
+      });
+    } catch {
+      /* the poll loop will surface the final state */
+    }
+    setScanStatus("Cancelling…");
+    setScanJobId(null);
+  }
+
+  return (
+    <div className="space-y-3 rounded-2xl border border-slate-200 bg-white/70 px-4 py-4 dark:border-white/10 dark:bg-white/5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">Local Rust engine</p>
+        <p className="text-xs text-slate-500 dark:text-slate-400">
+          {conn === "checking" && "Checking http://127.0.0.1…"}
+          {conn === "offline" && "Not detected on this computer"}
+          {conn === "online" && `Connected${version ? ` (v${version})` : ""} — scan supported${fillSupported ? ", fill supported" : ", fill not yet supported"}`}
+        </p>
+      </div>
+      {conn === "offline" && (
+        <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+          Start the engine on this computer (see <code>local-engine/README.md</code>), then reconnect. Without it,
+          Automatic and Cloud processing below work exactly as before.
+        </p>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          type="password"
+          value={tokenInput}
+          onChange={(e) => {
+            setTokenInput(e.target.value);
+            setPaired(false);
+          }}
+          placeholder="Pairing token (from `netact-engine token`)"
+          className="min-w-56 flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm dark:border-white/10 dark:bg-white/5"
+          autoComplete="off"
+        />
+        <button type="button" className="btn-ghost" onClick={pair} disabled={!tokenInput.trim()}>
+          {paired ? "Paired ✓" : "Pair"}
+        </button>
+        <button type="button" className="btn-ghost" onClick={() => void probe()}>
+          Reconnect
+        </button>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          type="file"
+          accept=".xml,.gz,.rar"
+          className="text-sm text-slate-600 dark:text-slate-300"
+          onChange={(e) => setScanFile(e.target.files?.[0] ?? null)}
+        />
+        <button type="button" className="btn-ghost" onClick={runScan} disabled={conn !== "online" || !scanFile || Boolean(scanJobId)}>
+          Scan locally
+        </button>
+        {scanJobId && (
+          <button type="button" className="btn-ghost" onClick={cancelScan}>
+            Cancel scan
+          </button>
+        )}
+      </div>
+      {scanStatus && <p className="text-sm text-brand-700 dark:text-brand-300">{scanStatus}</p>}
+      {scanError && <p className="text-sm text-red-700 dark:text-red-300">{scanError}</p>}
+      {scanResult && (
+        <p className="text-sm text-emerald-700 dark:text-emerald-300">
+          Scanned {scanResult.scanned.toLocaleString("en-US")} tags, kept {scanResult.matched.toLocaleString("en-US")}{" "}
+          objects.{" "}
+          <a className="font-medium underline" href={scanResult.url} download="netact-scan-result.json">
+            Download scan result JSON
+          </a>
+        </p>
+      )}
+      <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+        The scan runs entirely on this computer: the file goes from your browser to the local engine at 127.0.0.1 —
+        nothing is uploaded to Vercel. Dump creation still uses the existing pipeline below until the Rust fill
+        writer is verified.
+      </p>
+    </div>
+  );
+}
+
 export default function Filler({ remote = false }: { remote?: boolean }) {
   const [xml, setXml] = useState<File[]>([]);
   const [template, setTemplate] = useState<File[]>([]);
@@ -135,6 +379,7 @@ export default function Filler({ remote = false }: { remote?: boolean }) {
   const [progress, setProgress] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [job, setJob] = useState<JobView | null>(null);
+  const [mode, setMode] = useState<ProcMode>("auto");
 
   useEffect(() => {
     if (!job || job.phase === "done" || job.phase === "error" || job.phase === "cancelled") return;
@@ -281,6 +526,34 @@ export default function Filler({ remote = false }: { remote?: boolean }) {
   return (
     <div className="space-y-5">
       <section className="surface animate-fade-up space-y-4 p-5 sm:p-6">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Processing:</span>
+          {(
+            [
+              ["auto", "Automatic"],
+              ["local", "Local Rust Engine"],
+              ["cloud", "Cloud / JavaScript"],
+            ] as [ProcMode, string][]
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={mode === id}
+              className={mode === id ? "btn-primary !px-3 !py-1.5 text-xs" : "btn-ghost !px-3 !py-1.5 text-xs"}
+              onClick={() => setMode(id)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {mode !== "cloud" && <LocalEnginePanel />}
+        {mode === "local" && (
+          <p className="rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-700 dark:text-amber-300">
+            Local Rust mode: the engine currently provides the streaming XML scan above. The MDB dump writer is
+            not implemented in Rust yet, so dump creation stays on the existing pipeline — switch to Automatic or
+            Cloud / JavaScript to create a dump.
+          </p>
+        )}
         <div className="grid gap-4 md:grid-cols-2">
           <DropZone
             label="1. RAML XML export"
@@ -318,10 +591,10 @@ export default function Filler({ remote = false }: { remote?: boolean }) {
             )}
             <button
               className="btn-primary"
-              disabled={busy || active || xml.length === 0 || template.length === 0}
+              disabled={busy || active || mode === "local" || xml.length === 0 || template.length === 0}
               onClick={run}
             >
-              {busy ? "Uploading…" : active ? "Creating dump…" : "Create dump"}
+              {busy ? "Uploading…" : mode === "local" ? "Fill not supported locally yet" : active ? "Creating dump…" : "Create dump"}
             </button>
           </div>
         </div>

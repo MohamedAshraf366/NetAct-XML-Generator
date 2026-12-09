@@ -120,6 +120,20 @@ vars, limits/TTLs and the acceptance checklist: `docs/REMOTE-ARCHITECTURE.md`. T
 workflow (`/create-xml`) is not part of the split deployment and still needs a Docker/plain
 Node host for large databases.
 
+### Local Rust engine (experimental)
+
+`local-engine/` is a standalone Rust program that runs on the user's own Windows computer
+(loopback-only HTTP service, token pairing, strict CORS) so heavy file work can happen
+locally while the site stays on Vercel. Today it implements the streaming XML **scan**
+operation in Rust (verified equivalent to the JS scanner, incl. gzip/RAR inputs); the MDB
+fill writer is not ported yet and the engine reports that honestly via `/capabilities`, so
+dump creation keeps using the existing JS/Java pipeline in Automatic/Cloud mode. Quick
+start: build with `cargo build --release` in `local-engine/`, run `scripts/start-engine.ps1`,
+pair the token shown by `netact-engine token` in the `/fill` page's Local Rust Engine panel.
+Verified numbers, limitations and the recommendation are in `local-engine/REPORT.md`;
+design and browser-security notes in `docs/LOCAL-ENGINE-ARCHITECTURE.md`. Tests:
+`npm run test:local-engine`, `npm run bench:engine`, `cargo test` (in `local-engine/`).
+
 ## Output rules (verified against the reference plan XMLs)
 
 | CSV column | Class | distName |

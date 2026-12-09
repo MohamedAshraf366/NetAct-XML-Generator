@@ -1,0 +1,170 @@
+{
+  "generatedAt": "2026-12-09T12:44:48.668Z",
+  "machine": {
+    "hostname": "DESKTOP-BNNM57L",
+    "platform": "win32-x64",
+    "cpu": "Intel(R) Core(TM) i7-8650U CPU @ 1.90GHz",
+    "cpuCount": 8,
+    "totalMemoryGB": 31.9,
+    "node": "v24.21.0",
+    "engineVersion": "0.1.0",
+    "engineStartupMsAvg": 24.9
+  },
+  "notes": [
+    "JS peak is sampled process RSS while scanning in-process (includes the harness); Rust CLI peak is the child process peak working set reported by --stats; Rust HTTP peak is the sampled server PeakWorkingSet64.",
+    "Wall times are single runs on this machine; Rust CLI wall includes process startup unless noted.",
+    "Fill (MDB) is not implemented in the Rust engine and is therefore not benchmarked; these are XML scan numbers only, not end-to-end fill numbers."
+  ],
+  "results": [
+    {
+      "dataset": "samples/2600",
+      "file": "2600.test-db.xml",
+      "inputBytes": 35327,
+      "sha256": "b099c80d8af913b4129c6bb6b489b9935dc465a28e85248fe7df3c0e0e847c54",
+      "wantedCount": 156,
+      "paramsMode": "selected",
+      "js": {
+        "wallMs": 9,
+        "peakRssMB": 131.2
+      },
+      "rustCli": {
+        "wallMs": 37,
+        "scanMs": 5,
+        "writeMs": 1,
+        "peakMB": 14.2,
+        "scanned": 156,
+        "matched": 156,
+        "outputBytes": 24738,
+        "matchesJs": true
+      },
+      "rustHttp": {
+        "wallMs": 36,
+        "peakMB": null,
+        "peakSource": "unavailable",
+        "resultBytes": 24738
+      },
+      "speedupCliVsJs": 0.24,
+      "speedupHttpVsJs": 0.25
+    },
+    {
+      "dataset": "lte-small (20 MB)",
+      "file": "lte-small.xml",
+      "inputBytes": 20409410,
+      "sha256": "54dcbcb3e9d3f0aff09ea9db5de385f62bc1959f339b231eae843835cc94c3a2",
+      "wantedCount": 6000,
+      "paramsMode": "selected",
+      "js": {
+        "wallMs": 222,
+        "peakRssMB": 172.5
+      },
+      "rustCli": {
+        "wallMs": 131,
+        "scanMs": 74,
+        "writeMs": 12,
+        "peakMB": 18.6,
+        "scanned": 22000,
+        "matched": 2000,
+        "outputBytes": 731489,
+        "matchesJs": true
+      },
+      "rustHttp": {
+        "wallMs": 126,
+        "peakMB": null,
+        "peakSource": "unavailable",
+        "resultBytes": 731489
+      },
+      "speedupCliVsJs": 1.69,
+      "speedupHttpVsJs": 1.76
+    },
+    {
+      "dataset": "nr-medium (104 MB)",
+      "file": "nr-medium.xml",
+      "inputBytes": 104301760,
+      "sha256": "a8610936b98b52f66382deadacd5186940cfb2fc78486b2b06867ad371a4c9c5",
+      "wantedCount": 10000,
+      "paramsMode": "selected",
+      "js": {
+        "wallMs": 748,
+        "peakRssMB": 225.6
+      },
+      "rustCli": {
+        "wallMs": 1161,
+        "scanMs": 599,
+        "writeMs": 384,
+        "peakMB": 42.5,
+        "scanned": 110000,
+        "matched": 10000,
+        "outputBytes": 5517420,
+        "matchesJs": true
+      },
+      "rustHttp": {
+        "wallMs": 835,
+        "peakMB": 43.1,
+        "peakSource": "sampled server PeakWorkingSet64",
+        "resultBytes": 5517420
+      },
+      "speedupCliVsJs": 0.64,
+      "speedupHttpVsJs": 0.9
+    },
+    {
+      "dataset": "lte-medium (204 MB)",
+      "file": "lte-medium.xml",
+      "inputBytes": 204294770,
+      "sha256": "e88312b8dcd71a8eab315a0f173b7bbb2803fbf089be3188f0d856b12dea50c2",
+      "wantedCount": 60000,
+      "paramsMode": "selected",
+      "js": {
+        "wallMs": 1552,
+        "peakRssMB": 276
+      },
+      "rustCli": {
+        "wallMs": 682,
+        "scanMs": 511,
+        "writeMs": 82,
+        "peakMB": 55.1,
+        "scanned": 220000,
+        "matched": 20000,
+        "outputBytes": 7314850,
+        "matchesJs": true
+      },
+      "rustHttp": {
+        "wallMs": 961,
+        "peakMB": 56.1,
+        "peakSource": "sampled server PeakWorkingSet64",
+        "resultBytes": 7314850
+      },
+      "speedupCliVsJs": 2.28,
+      "speedupHttpVsJs": 1.62
+    },
+    {
+      "dataset": "lte-large (510 MB)",
+      "file": "lte-large.xml",
+      "inputBytes": 510903820,
+      "sha256": "a7ae8e669bce751bc9f0687c27b7895a651a1250c0764260a1d17adb49128b15",
+      "wantedCount": 150000,
+      "paramsMode": "selected",
+      "js": {
+        "wallMs": 2434,
+        "peakRssMB": 332.8
+      },
+      "rustCli": {
+        "wallMs": 1707,
+        "scanMs": 1295,
+        "writeMs": 208,
+        "peakMB": 111.9,
+        "scanned": 550000,
+        "matched": 50000,
+        "outputBytes": 18287160,
+        "matchesJs": true
+      },
+      "rustHttp": {
+        "wallMs": 1919,
+        "peakMB": 113.5,
+        "peakSource": "sampled server PeakWorkingSet64",
+        "resultBytes": 18287160
+      },
+      "speedupCliVsJs": 1.43,
+      "speedupHttpVsJs": 1.27
+    }
+  ]
+}

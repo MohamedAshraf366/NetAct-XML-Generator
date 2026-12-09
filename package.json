@@ -22,7 +22,10 @@
     "test:filebuffer": "tsx scripts/test-filebuffer.ts",
     "test:big": "tsx scripts/test-big.ts",
     "test:remote": "tsx scripts/test-remote.ts",
-    "test:blob": "tsx scripts/test-blob.ts"
+    "test:blob": "tsx scripts/test-blob.ts",
+    "test:local-engine": "tsx scripts/test-local-engine.ts",
+    "bench:engine": "tsx --expose-gc scripts/bench-local-engine.ts",
+    "test:fill-parity": "tsx scripts/test-fill-parity.ts"
   },
   "dependencies": {
     "@vercel/blob": "^2.9.0",

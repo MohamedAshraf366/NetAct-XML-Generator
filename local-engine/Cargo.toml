@@ -1,0 +1,49 @@
+[package]
+name = "netact-engine"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Local processing engine for the NetAct XML Generator (localhost-only HTTP service + streaming XML scan/fill staging)"
+license = "MIT"
+
+[dependencies]
+# HTTP service (loopback only). axum + tower-http are the maintained defaults in the Rust
+# ecosystem; tower-http's CorsLayer provides the origin allowlist and Chrome Private-Network
+# Access preflight support the browser integration needs.
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "io-util", "net", "time", "sync", "signal"] }
+axum = { version = "0.8", features = ["multipart"] }
+tower-http = { version = "0.6", features = ["cors"] }
+futures-util = { version = "0.3", default-features = false, features = ["std", "async-await"] }
+bytes = "1"
+
+# Serde for the small JSON API payloads.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Streaming gzip64 input (pure-Rust miniz_oxide backend - no C toolchain needed).
+flate2 = "1"
+
+# Byte substring search for the streaming XML scanner (same crate the proven POC uses).
+memchr = "2"
+
+# Random pairing token generation (OS-seeded cryptographically secure RNG).
+rand = "0.8"
+
+# Typed errors with clear messages.
+thiserror = "2"
+
+# SPIKE ONLY (src/bin/mdb-schema-spike.rs): pure-Rust READ-ONLY Access reader used to
+# prove the Rust schema-reader stage for a future fill port. The production engine
+# binary does not use it; no write support is implied (jetdb is read-only).
+jetdb = "0.4.0"
+
+# Phase 4 spike (fill_schema): DN-format regex compilation ported from fill.ts.
+# Used only by the fill row-production modules + fill-rows-spike CLI; the engine
+# server does not wire fill in yet.
+regex = "1"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = "symbols"
