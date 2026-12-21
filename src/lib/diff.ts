@@ -223,6 +223,8 @@ export function buildChanges(
   let unchanged = 0;
 
   const defs = params.map((p) => resolveTarget(resolveDef(paramDefs, p), tdd));
+  // The warning label must name the object the parameter actually targeted (TDD vs FDD).
+  const defByName = new Map(params.map((p, i) => [p, defs[i]]));
 
   for (let ri = 0; ri < rows.length; ri++) {
     const r = rows[ri];
@@ -370,7 +372,7 @@ export function buildChanges(
   }
 
   for (const [p, { count, examples }] of missingObj) {
-    const def = resolveDef(paramDefs, p);
+    const def = defByName.get(p) ?? resolveTarget(resolveDef(paramDefs, p), tdd);
     const obj = objLabel(def);
     const eg = examples.map((d) => d.replace("PLMN-PLMN/", "")).join(", ");
     warnings.push(`${p}: ${count} planned value(s) skipped - no ${obj} object in the database (e.g. ${eg})`);
@@ -382,4 +384,25 @@ export function buildChanges(
   // NetAct plan files list objects in plain text order of distName (so LNCEL-10 comes before LNCEL-9).
   const changes = [...map.values()].sort((a, b) => (a.distName < b.distName ? -1 : a.distName > b.distName ? 1 : 0));
   return { changes, warnings, unchanged };
+}
+
+/**
+ * Merge one planned file's changes into the combined plan.
+ *
+ * Files are applied in upload order, so when two files plan the same parameter of the same object
+ * the later file wins. Parameters are keyed by name, so the combined object never carries a
+ * duplicate entry (which would otherwise be written twice into the plan XML).
+ */
+export function mergeChanges(into: Map<string, Change>, from: Change[]): void {
+  for (const c of from) {
+    const cur = into.get(c.distName);
+    if (!cur) {
+      into.set(c.distName, c);
+      continue;
+    }
+    const byName = new Map(cur.params.map((p) => [p.name, p]));
+    for (const p of c.params) byName.set(p.name, p);
+    cur.params = [...byName.values()];
+    if (!cur.version && c.version) cur.version = c.version;
+  }
 }

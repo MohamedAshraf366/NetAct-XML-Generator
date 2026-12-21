@@ -26,8 +26,23 @@ npm run dev        # http://localhost:3000
 
 | Input | Accepted |
 |-------|----------|
-| Planned values | `.csv`, `.xlsx` with `mrbtsId, lnBtsId, lnCelId` (LTE) or `mrbtsId, nrBtsId, nrCellId` (5G) plus any parameter columns (blank rows ignored). Add one file, several files, or a whole folder — the rows are merged; all files must be the same technology (LTE or 5G) |
+| Planned values | `.csv`, `.xlsx` with `mrbtsId, lnBtsId, lnCelId` (LTE) or `mrbtsId, nrBtsId, nrCellId` (5G) plus any parameter columns (blank rows ignored). Add one file, several files, or a whole folder — each file is planned on its own (its own TDD/FDD resolution and columns), then the changes are combined (later files win for the same parameter); all files must be the same technology (LTE or 5G) |
 | Database (optional) | leave empty to export all planned values; otherwise uploaded file(s): `.mdb`, `.accdb`, `.rar`, `.zip`, `.xml`, `.xml.gz` - Access database tables (`A_LTE_MRBTS_LNBTS_LNCEL`, `LNCEL_FDD`, `LNCEL_TDD`, `LNCEL_PC`, and the 5G `NRCELL*` tables) and archives inside archives are opened automatically |
+
+### Several planned-values files
+
+You can add several `.csv` / `.xlsx` files or a whole folder in one job. They are processed **one file at a
+time** rather than merged into a single table:
+
+- Each file gets its own technology (LTE / 5G), parameter columns and TDD mode. TDD mode is detected from that
+  file's header (`dlSectorBFWeightProfName` or `mMimoSectorBFProfName`), so a TDD file never redirects another
+  file's `dlRsBoost` to `LNCEL_TDD-0`. An FDD file keeps `dlRsBoost` on `LNCEL_FDD-0` even when a TDD file is
+  uploaded in the same run, and vice versa.
+- The database is still scanned once, using the union of every file's needed objects and parameters.
+- The per-file differences are combined into one plan XML. If two files set the same parameter of the same
+  object, the later file wins and the parameter appears once.
+- Warnings are prefixed with the file name when several files are processed.
+- All files must use the same technology (all LTE or all 5G).
 
 ### Database upload
 
@@ -173,12 +188,13 @@ falls back to the LTE classes (a couple of names, e.g. `angle`, exist in both bu
 - `version` is copied from the database object.
 - If a parameter is absent from the database export it is treated as "not set", so the planned value is written as a change.
 - Planned values for cells/objects missing from the database are skipped and summarised as a warning
-  (e.g. `dlRsBoost` on a TDD cell, which has no `LNCEL_FDD` object).
+  (e.g. `dlRsBoost` in an FDD file for a cell that has no `LNCEL_FDD` object).
 
 ## Self-check
 
 ```bash
 npm run verify        # CSV + expected XML pairs (700/1800/2600, pci*, ho, actions and 5g)
+npm run test:multifile # multi-file planned values: per-file TDD/parameter planning + change merging
 npm run test:fetch    # the link downloader (local imitation server: redirects, Drive warning page, private file, ...)
 npm run test:mdb      # the committed .mdb fixture, plus the real cached.mdb if present (LTE)
 npm run test:filebuffer # file-backed Buffer semantics against a real Buffer and MDBReader
@@ -197,6 +213,7 @@ It cannot prove the comparison against your *real* database - only the format, m
 ```
 src/lib/config.ts   parameter -> class mapping (edit here)
 src/lib/input.ts    CSV / XLSX reader
+src/lib/plan.ts     per-file planned-values planning (technology, TDD mode, parameter set)
 src/lib/archive.ts  streaming ingest: rar / gz / zip / mdb sniffing, native unrar detection
 src/lib/xmlscan.ts  streaming RAML XML scanner (full scan + quick inspect)
 src/lib/remote/     split /fill deployment: roles/config, HMAC protocol, Vercel Blob presigning, streamed transfers, backend job manager

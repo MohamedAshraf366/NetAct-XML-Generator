@@ -1,12 +1,13 @@
 import fsp from "node:fs/promises";
 import { NextResponse } from "next/server";
-import { ALL_PARAM_NAMES, PARAM_ALIASES, defaultParamNamesFor, paramsFor, type ParamDef, type Tech } from "@/lib/config";
-import { buildChanges, dbParamNames, wantedDistNames } from "@/lib/diff";
+import { ALL_PARAM_NAMES, PARAM_ALIASES, type ParamDef, type Tech } from "@/lib/config";
+import { buildChanges, dbParamNames, mergeChanges, wantedDistNames } from "@/lib/diff";
 import { loadDb, type DbObject } from "@/lib/db";
 import { fetchDb } from "@/lib/fetchDb";
-import { canonicalize, mergeInputs, readInput } from "@/lib/input";
+import { canonicalize, readInput } from "@/lib/input";
 import { releaseMemorySoon } from "@/lib/mem";
-import type { ConvertResponse, DbSource, Row } from "@/lib/types";
+import { planInputFiles } from "@/lib/plan";
+import type { Change, ConvertResponse, DbSource, Row } from "@/lib/types";
 import { isUploadId, removeUploads, uploadPath } from "@/lib/uploads";
 import { writeRaml } from "@/lib/xml";
 
@@ -98,37 +99,22 @@ export async function POST(req: Request) {
       parsedInputs.push({ name: input.name, ...canon });
     }
 
-    // A planned-values upload may contain several files (or a whole folder). They must share one
-    // technology: mixing LTE and NR rows would resolve the same parameter to different classes.
+    // A planned-values upload may contain several files (or a whole folder). Each file is planned
+    // on its own (technology, TDD flag, parameter set), so a TDD file's columns cannot change how
+    // an FDD file's dlRsBoost is resolved. Files must still share one technology (LTE or 5G).
     const fileTech = parsedInputs.map((p) => (p.header.includes("nrCellId") ? "NR" : "LTE") as Tech);
     if (new Set(fileTech).size > 1) return fail("Please upload either LTE files or NR files, not a mix of both.");
-    const { header, rows } = mergeInputs(parsedInputs);
 
-    // The technology decides which parameter -> class map applies (a few names, e.g. "angle",
-    // exist in both LTE and NR but target different managed objects).
-    const tech: Tech = fileTech[0];
-    // TDD exports use a different child object for dlRsBoost (LNCEL_TDD instead of LNCEL_FDD).
-    const tdd = tech === "LTE" && (header.includes("dlSectorBFWeightProfName") || header.includes("mMimoSectorBFProfName"));
-    const activeParamDefs: Record<string, ParamDef> = { ...paramsFor(tech), ...customMappings };
-    const allKnownParamNames = Object.keys(activeParamDefs);
-
-    // Fallback: an unrecognised header column is mapped to this technology's base cell class.
-    for (const col of header) {
-      if (!ID_COLUMNS.includes(col) && !activeParamDefs[col]) {
-        activeParamDefs[col] =
-          tech === "NR"
-            ? { cls: "com.nokia.srbts.nrbts:NRCELL", suffix: "", defaultOn: false, tech: "NR" }
-            : { cls: "NOKLTE:LNCEL", suffix: "", defaultOn: false, tech: "LTE" };
-      }
+    const { plans, knownNames } = planInputFiles(
+      parsedInputs,
+      form.getAll("params").map(String),
+      customMappings,
+      ID_COLUMNS,
+    );
+    const planned = plans.filter((p) => p.params.length > 0);
+    if (planned.length === 0) {
+      return fail(`None of the parameter columns (${knownNames.join(", ")}) were found in the input file.`);
     }
-
-    const requested = form
-      .getAll("params")
-      .map(String)
-      .filter((p) => p in activeParamDefs);
-    const defaultNames = defaultParamNamesFor(tech).filter((p) => activeParamDefs[p]);
-    const params = (requested.length ? requested : defaultNames).filter((p) => header.includes(p));
-    if (params.length === 0) return fail(`None of the parameter columns (${allKnownParamNames.join(", ")}) were found in the input file.`);
 
     // 2. get the database (uploaded files and / or pasted links), then read only the cells we need.
     //    With no database at all every planned value is written straight out as an update.
@@ -164,16 +150,43 @@ export async function POST(req: Request) {
     let dbFilesRead = 0;
     let dbScanned = 0;
     if (sources.length > 0) {
-      const wanted = wantedDistNames(rows, params, activeParamDefs, tdd);
-      const db = await loadDb(sources, wanted, dbParamNames(params, activeParamDefs));
+      // One database scan serves every file: collect the union of the distNames and parameters
+      // the per-file plans will look up.
+      const wanted = new Set<string>();
+      const wantedParams = new Set<string>();
+      for (const p of planned) {
+        for (const dn of wantedDistNames(p.rows, p.params, p.paramDefs, p.tdd)) wanted.add(dn);
+        for (const param of dbParamNames(p.params, p.paramDefs)) wantedParams.add(param);
+      }
+      const db = await loadDb(sources, wanted, wantedParams);
       if (db.filesRead === 0) return fail("No .xml or .mdb database files were found inside the database upload.");
       dbObjects = db.objects;
       dbFilesRead = db.filesRead;
       dbScanned = db.scanned;
     }
 
-    // 3. compare + write
-    const { changes, warnings, unchanged } = buildChanges(rows, params, dbObjects, activeParamDefs, tdd);
+    // 3. compare every file on its own, then combine the changes into one plan. Later files win
+    //    when two files plan the same parameter of the same object.
+    const combined = new Map<string, Change>();
+    const warnings: string[] = [];
+    const comparedParams: string[] = [];
+    const seenParams = new Set<string>();
+    let unchanged = 0;
+    const prefixWarnings = planned.length > 1;
+    for (const p of planned) {
+      const res = buildChanges(p.rows, p.params, dbObjects, p.paramDefs, p.tdd);
+      unchanged += res.unchanged;
+      for (const w of res.warnings) warnings.push(prefixWarnings ? `${p.name}: ${w}` : w);
+      mergeChanges(combined, res.changes);
+      for (const param of p.params) {
+        if (seenParams.has(param)) continue;
+        seenParams.add(param);
+        comparedParams.push(param);
+      }
+    }
+    const changes = [...combined.values()].sort((a, b) =>
+      a.distName < b.distName ? -1 : a.distName > b.distName ? 1 : 0,
+    );
     if (!dbObjects) warnings.unshift("No database was provided - all planned values were written as updates.");
     const xml = writeRaml(changes, name);
 
@@ -185,8 +198,8 @@ export async function POST(req: Request) {
       changes,
       warnings: warnings.slice(0, 200),
       stats: {
-        inputRows: rows.length,
-        comparedParams: params,
+        inputRows: parsedInputs.reduce((n, p) => n + p.rows.length, 0),
+        comparedParams,
         dbFiles: dbFilesRead,
         dbObjectsScanned: dbScanned,
         dbObjectsMatched: dbObjects?.size ?? 0,
