@@ -25,7 +25,8 @@
     "test:blob": "tsx scripts/test-blob.ts",
     "test:local-engine": "tsx scripts/test-local-engine.ts",
     "bench:engine": "tsx --expose-gc scripts/bench-local-engine.ts",
-    "test:fill-parity": "tsx scripts/test-fill-parity.ts"
+    "test:fill-parity": "tsx scripts/test-fill-parity.ts",
+    "test:uploads": "tsx scripts/test-uploads.ts"
   },
   "dependencies": {
     "@vercel/blob": "^2.9.0",

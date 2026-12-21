@@ -9,6 +9,7 @@ import { ingest, kindOf } from "./archive";
 import { buildFillSchema, defaultFillWorkers, fillDatabase, type FillResult } from "./fill";
 import { releaseMemorySoon } from "./mem";
 import { removeUploads } from "./uploads";
+import { logTiming, nowMs } from "./timing";
 
 /**
  * Background RAML -> MDB fill jobs.
@@ -415,6 +416,7 @@ async function run(job: Job): Promise<void> {
     if (p.bytes !== undefined) job.bytes = p.bytes;
   };
 
+  const prepareStarted = nowMs();
   let prepared: { path: string; size: number } | null = null;
   if ((kind === "gz" || kind === "rar") && canSplit) {
     const dest = path.join(job.dir, `${baseName(job.xmlName)}.unpacked.xml`);
@@ -424,9 +426,13 @@ async function run(job: Job): Promise<void> {
       if (!(e instanceof DiskSpaceError)) throw e;
       console.warn(e.message + " Streaming the archive instead.");
     }
-    if (prepared) job.totalBytes = prepared.size;
+    if (prepared) {
+      job.totalBytes = prepared.size;
+      logTiming("fill-materialise", prepareStarted, { bytes: prepared.size });
+    }
   }
 
+  const fillStarted = nowMs();
   const acc: { result?: FillResult } = {};
   if (prepared) {
     const src = fs.createReadStream(/* turbopackIgnore: true */ prepared.path, { highWaterMark: 4 * 1024 * 1024 });
@@ -474,6 +480,12 @@ async function run(job: Job): Promise<void> {
   }
 
   const fillResult = acc.result;
+  if (fillResult) {
+    logTiming("fill", fillStarted, {
+      bytes: job.totalBytes || job.bytes,
+      count: fillResult.parentRows + fillResult.childRows,
+    });
+  }
   if (!fillResult) throw new Error("No RAML XML was found in the upload.");
 
   if (job.totalBytes > 0) job.bytes = job.totalBytes;
@@ -497,6 +509,7 @@ async function run(job: Job): Promise<void> {
 
   // The XML/template uploads are no longer needed - free their disk before creating the ZIP.
   if (job.xmlUploadId) await removeUploads([job.xmlUploadId]);
+  const zipStarted = nowMs();
   job.phase = "zip";
   const base = baseName(job.xmlName);
   const zipPath = path.join(job.dir, `${base}.zip`);
@@ -504,6 +517,7 @@ async function run(job: Job): Promise<void> {
   zip.addFile(mdbPath, `${base}.mdb`, { compress: false });
   zip.end();
   await pipeline(zip.outputStream, fs.createWriteStream(zipPath));
+  logTiming("fill-zip", zipStarted, { bytes: (await fsp.stat(zipPath)).size });
   job.zipPath = zipPath;
   job.zipName = `${base}.zip`;
   await fsp.unlink(mdbPath).catch(() => {});

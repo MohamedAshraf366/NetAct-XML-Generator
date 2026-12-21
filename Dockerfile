@@ -53,6 +53,9 @@ FROM base AS run
 ENV NODE_ENV=production
 # Public deployments must never let a visitor read arbitrary server files.
 ENV ALLOW_LOCAL_FILES=false
+# Small-CPU hosts (e.g. Altare free: 1.25 shared cores): cap fill workers and Java heap.
+ENV MDB_FILL_WORKERS=2
+ENV MDB_FILL_HEAP=-Xmx768m
 COPY --from=unrar /unrar /usr/local/bin/unrar
 COPY --chown=node:node --from=build /app/node_modules ./node_modules
 COPY --chown=node:node --from=build /app/.next ./.next

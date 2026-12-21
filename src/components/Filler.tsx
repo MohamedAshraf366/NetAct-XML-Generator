@@ -3,8 +3,7 @@
 import { upload as blobUpload } from "@vercel/blob/client";
 import { useEffect, useRef, useState } from "react";
 import DropZone, { sizeLabel } from "./DropZone";
-
-const CHUNK = 8 * 1024 * 1024;
+import { uploadFileInChunks } from "@/lib/clientUpload";
 
 type Phase = "queued" | "download" | "prepare" | "fill" | "zip" | "upload" | "done" | "error" | "cancelled";
 
@@ -58,27 +57,13 @@ async function errorText(res: Response): Promise<string> {
   return msg || `Request failed (${res.status}).`;
 }
 
-/** Legacy local mode: small chunks through /api/upload, then an in-process fill job. */
+/** Local mode: parallel chunks through /api/upload, then an in-process fill job. */
 async function uploadChunks(file: File, label: string, onProgress: (s: string) => void): Promise<string> {
-  const id = newId();
-  let sent = 0;
-  while (sent < file.size) {
-    const end = Math.min(sent + CHUNK, file.size);
-    onProgress(`Uploading ${label} — ${Math.round((sent / file.size) * 100)}%`);
-    const fd = new FormData();
-    fd.append("id", id);
-    fd.append("chunk", file.slice(sent, end), file.name);
-    let res: Response;
-    try {
-      res = await fetch("/api/upload", { method: "POST", body: fd });
-    } catch {
-      throw new Error(`The upload of ${file.name} was interrupted. Check the connection and try again.`);
-    }
-    if (!res.ok) throw new Error(`Uploading ${file.name} failed: ${await errorText(res)}`);
-    sent = end;
-  }
+  const ref = await uploadFileInChunks(file, {
+    onProgress: (sent, total) => onProgress(`Uploading ${label} — ${Math.round((sent / total) * 100)}%`),
+  });
   onProgress(`Uploaded ${label}`);
-  return `${id}|${file.name}`;
+  return ref;
 }
 
 /**

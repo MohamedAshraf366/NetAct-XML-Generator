@@ -5,7 +5,8 @@ import { ingest } from "@/lib/archive";
 import { openFileBuffer } from "@/lib/fileBuffer";
 import { inspectXmlStream } from "@/lib/xmlscan";
 import { releaseMemorySoon } from "@/lib/mem";
-import { isUploadId, removeUploads, uploadPath } from "@/lib/uploads";
+import { assertUploadComplete, isUploadId, removeUploads, uploadPath } from "@/lib/uploads";
+import { logTiming, nowMs } from "@/lib/timing";
 import { NR_PARAMS, PARAM_NAMES, PARAMS } from "@/lib/config";
 import MDBReader from "mdb-reader";
 
@@ -198,6 +199,7 @@ export async function POST(req: Request) {
       const refName = (sep === -1 ? "" : ref.slice(sep + 1)) || "database.bin";
       if (!isUploadId(id)) return fail("Invalid database reference.");
       uploadedIds.push(id);
+      await assertUploadComplete(id);
       dbRefs.push({ name: refName, path: uploadPath(id) });
     }
 
@@ -217,7 +219,9 @@ export async function POST(req: Request) {
       const st = await fsp.stat(ref.path).catch(() => null);
       if (!st?.isFile()) return fail("The uploaded database file was not found on the server. Please retry the upload.");
       const prefix = await readPrefix(ref.path, 64);
+      const scanStarted = nowMs();
       const res = await inspectBuffer(ref.name, prefix, ref.path);
+      logTiming("inspect-scan", scanStarted, { bytes: st.size });
       inspections.push(...res);
     }
 

@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { kindOf } from "@/lib/archive";
 import { cancelFillJob, createFillJob, getFillJob } from "@/lib/fillJobs";
 import { isRemoteMode } from "@/lib/remote/config";
-import { isUploadId, uploadPath } from "@/lib/uploads";
+import { assertUploadComplete, isUploadId, uploadPath } from "@/lib/uploads";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -45,6 +45,8 @@ export async function POST(req: Request) {
     if (!xmlRef) return fail("Choose the RAML XML export first.");
     if (!templateRef) return fail("Choose the empty NetAct dump template (.mdb).");
 
+    await assertUploadComplete(xmlRef.id);
+    await assertUploadComplete(templateRef.id);
     const xmlPath = uploadPath(xmlRef.id);
     const templatePath = uploadPath(templateRef.id);
     const [xmlStat, templateStat] = await Promise.all([

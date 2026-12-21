@@ -8,7 +8,8 @@ import { canonicalize, readInput } from "@/lib/input";
 import { releaseMemorySoon } from "@/lib/mem";
 import { planInputFiles } from "@/lib/plan";
 import type { Change, ConvertResponse, DbSource, Row } from "@/lib/types";
-import { isUploadId, removeUploads, uploadPath } from "@/lib/uploads";
+import { assertUploadComplete, isUploadId, removeUploads, uploadPath } from "@/lib/uploads";
+import { logTiming, nowMs } from "@/lib/timing";
 import { writeRaml } from "@/lib/xml";
 
 export const runtime = "nodejs";
@@ -58,6 +59,7 @@ export async function POST(req: Request) {
       const refName = (sep === -1 ? "" : ref.slice(sep + 1)) || "database.bin";
       if (!isUploadId(id)) return fail("Invalid database reference.");
       uploadedIds.push(id);
+      await assertUploadComplete(id);
       dbRefs.push({ name: refName, path: uploadPath(id) });
     }
 
@@ -105,12 +107,14 @@ export async function POST(req: Request) {
     const fileTech = parsedInputs.map((p) => (p.header.includes("nrCellId") ? "NR" : "LTE") as Tech);
     if (new Set(fileTech).size > 1) return fail("Please upload either LTE files or NR files, not a mix of both.");
 
+    const planStarted = nowMs();
     const { plans, knownNames } = planInputFiles(
       parsedInputs,
       form.getAll("params").map(String),
       customMappings,
       ID_COLUMNS,
     );
+    logTiming("plan", planStarted, { count: parsedInputs.reduce((n, p) => n + p.rows.length, 0) });
     const planned = plans.filter((p) => p.params.length > 0);
     if (planned.length === 0) {
       return fail(`None of the parameter columns (${knownNames.join(", ")}) were found in the input file.`);
@@ -158,7 +162,12 @@ export async function POST(req: Request) {
         for (const dn of wantedDistNames(p.rows, p.params, p.paramDefs, p.tdd)) wanted.add(dn);
         for (const param of dbParamNames(p.params, p.paramDefs)) wantedParams.add(param);
       }
+      const scanStarted = nowMs();
       const db = await loadDb(sources, wanted, wantedParams);
+      logTiming("scan", scanStarted, {
+        bytes: sources.reduce((n, s) => n + (s.bytes ?? s.data.length), 0),
+        count: db.scanned,
+      });
       if (db.filesRead === 0) return fail("No .xml or .mdb database files were found inside the database upload.");
       dbObjects = db.objects;
       dbFilesRead = db.filesRead;
@@ -167,6 +176,7 @@ export async function POST(req: Request) {
 
     // 3. compare every file on its own, then combine the changes into one plan. Later files win
     //    when two files plan the same parameter of the same object.
+    const diffStarted = nowMs();
     const combined = new Map<string, Change>();
     const warnings: string[] = [];
     const comparedParams: string[] = [];
@@ -188,6 +198,7 @@ export async function POST(req: Request) {
       a.distName < b.distName ? -1 : a.distName > b.distName ? 1 : 0,
     );
     if (!dbObjects) warnings.unshift("No database was provided - all planned values were written as updates.");
+    logTiming("diff", diffStarted, { count: changes.length });
     const xml = writeRaml(changes, name);
 
     const body: ConvertResponse = {
