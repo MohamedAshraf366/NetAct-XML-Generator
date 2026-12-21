@@ -230,7 +230,8 @@ jobs:
 
       - name: Standalone server boots and serves
         run: |
-          cp -r public .next/standalone/public
+          mkdir -p .next/standalone/public
+          if [ -d public ]; then cp -r public/. .next/standalone/public/; fi
           mkdir -p .next/standalone/.next/static
           cp -r .next/static/. .next/standalone/.next/static/
           cd .next/standalone
